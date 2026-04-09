@@ -208,6 +208,15 @@ def test_fetch_page_with_different_formats():
         assert result["content"] == list_json
         assert result["metadata"]["truncated"] is False
 
+        # Empty text should fall back to another meaningful field when truncated
+        mock_trafilatura.extract.reset_mock()
+        fallback_json = '{"text": "", "title": "Useful title", "other": "' + "C" * 500 + '"}'
+        mock_trafilatura.extract.return_value = fallback_json
+        result = fetch_page(url, output_format="json", max_tokens=10)
+        content_data = json.loads(result["content"])
+        assert content_data["text"] == "Useful title"
+        assert result["metadata"]["truncated"] is True
+
 
 def test_fetch_page_with_tables():
     """Test page fetching with tables included."""
@@ -307,6 +316,11 @@ def test_fetch_page_invalid_url():
     result = fetch_page("")
     assert result["status"] == "error"
     assert "cannot be empty" in result["error"]
+
+    # Test too-small token budget
+    result = fetch_page("https://example.com", max_tokens=5)
+    assert result["status"] == "error"
+    assert "at least 10" in result["error"]
 
 
 def test_fetch_page_unsupported_content_type():

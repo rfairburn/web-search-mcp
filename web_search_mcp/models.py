@@ -20,6 +20,6 @@ class FetchPageRequest(BaseModel):
     url: str
     mode: Literal["read", "extract", "parse", "preview"] = "read"
     output_format: Literal["text", "markdown", "json"] = "text"
-    max_tokens: int = Field(default=1000, ge=100, le=10000)
+    max_tokens: int = Field(default=1000, ge=10, le=10000)
     include_tables: bool = False
     timeout: int = Field(default=30, ge=5, le=120)

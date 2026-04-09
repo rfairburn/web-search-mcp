@@ -1,11 +1,43 @@
-import trafilatura
 import logging
+import json
+
 import httpx
+import trafilatura
 from typing import Literal, Any
 
 from .http_client import http_client
 
 logger = logging.getLogger("web-search-mcp")
+MIN_FETCH_TOKENS = 10
+
+
+def _get_best_text_source(content_data: Any) -> str | None:
+    if isinstance(content_data, dict):
+        for key in ("text", "title", "description", "summary", "content"):
+            value = content_data.get(key)
+            if isinstance(value, str) and value.strip():
+                return value
+        for value in content_data.values():
+            if isinstance(value, str) and value.strip():
+                return value
+        return None
+
+    if isinstance(content_data, list):
+        for item in content_data:
+            if isinstance(item, str) and item.strip():
+                return item
+
+    return None
+
+
+def _truncate_json_text_payload(text: str, max_chars: int) -> str:
+    payload = json.dumps({"text": text})
+
+    while len(payload) > max_chars and text:
+        text = text[:-1]
+        payload = json.dumps({"text": text})
+
+    return payload
 
 
 def fetch_page(
@@ -27,7 +59,7 @@ def fetch_page(
             - "parse": Structured extraction keeping links and structure
             - "preview": Quick preview (first 200 chars) with metadata only
         output_format: "text" (plain), "markdown" (formatted), or "json" (structured)
-        max_tokens: Maximum token count (~4 chars/token). Default 1000 (~4000 chars).
+        max_tokens: Hard budget for output size (~4 chars/token). Default 1000 (~4000 chars).
                    Ignored in preview mode.
         include_tables: Include HTML tables (expensive, noisy, default False).
                       Auto-enabled in "parse" and "extract" modes.
@@ -60,6 +92,15 @@ def fetch_page(
                 "url": url,
                 "status": "error",
                 "error": "URL must start with http:// or https://",
+                "content": None,
+                "metadata": {},
+            }
+
+        if max_tokens < MIN_FETCH_TOKENS:
+            return {
+                "url": url,
+                "status": "error",
+                "error": f"max_tokens must be at least {MIN_FETCH_TOKENS}",
                 "content": None,
                 "metadata": {},
             }
@@ -189,67 +230,24 @@ def fetch_page(
         # Convert tokens to characters (~4 chars per token)
         max_chars = max_tokens * 4
 
-        # Truncate if necessary
-        truncated = len(content_str) > max_chars
         actual_truncated = False
-        if truncated:
+        if len(content_str) > max_chars:
             if output_format == "json":
                 try:
-                    import json
-
                     content_data = json.loads(content_str)
+                    original_serialized = json.dumps(content_data)
 
-                    # Attempt to truncate the content within the JSON structure
-                    # trafilatura JSON output is always a dict with "text" key plus metadata
-                    if isinstance(content_data, dict) and "text" in content_data:
-                        text = content_data["text"]
-                        # Always collapse to {"text": ...} format when over budget to reliably stay within token limits
-                        text = text[:max_chars]
-                        last_space = text.rfind(" ")
-                        if last_space > max_chars * 0.8:
-                            text = text[:last_space]
-                        content_data = {"text": text}
-                        content_str = json.dumps(content_data)
-                        actual_truncated = True
-                    elif isinstance(content_data, list):
-                        # For lists, truncate each string element while preserving JSON validity
-                        if len(content_data) > 0 and isinstance(content_data[0], str):
-                            truncated_list = []
-                            current_len = 0
-                            for item in content_data:
-                                item_str = str(item)
-                                # Try to add this item without breaking max_chars
-                                if (
-                                    current_len + len(item_str) + 2 <= max_chars
-                                ):  # +2 for quotes/brackets
-                                    truncated_list.append(item_str[: max_chars - current_len])
-                                    current_len += len(item_str) + 2
-                                else:
-                                    break
-                            if len(truncated_list) < len(content_data):
-                                content_str = json.dumps(truncated_list)
-                                actual_truncated = True
-                            elif len(truncated_list) == len(content_data):
-                                # List fits within budget, but we still need to convert to {"text": ...} format
-                                content_str = json.dumps({"text": content_str})
-                                actual_truncated = True
+                    if len(original_serialized) <= max_chars:
+                        content_str = original_serialized
                     else:
-                        # For any other JSON type, strip all keys and keep only "text"
-                        content_data = {"text": content_str[:max_chars]}
-                        content_str = json.dumps(content_data)
+                        text_source = _get_best_text_source(content_data) or original_serialized
+                        content_str = _truncate_json_text_payload(str(text_source), max_chars)
                         actual_truncated = True
-                except Exception as e:
-                    logger.warning(f"Failed to truncate JSON content gracefully: {e}")
-                    # If we can't parse, strip all keys and keep only "text"
-                    content_data = {"text": content_str[:max_chars]}
-                    content_str = json.dumps(content_data)
+                except json.JSONDecodeError:
+                    content_str = _truncate_json_text_payload(content_str, max_chars)
                     actual_truncated = True
             else:
                 content_str = content_str[:max_chars]
-                # Try to end at a word boundary
-                last_space = content_str.rfind(" ")
-                if last_space > max_chars * 0.8:  # Only if we're not cutting too much
-                    content_str = content_str[:last_space]
                 actual_truncated = True
 
         response_data: dict[str, Any] = {
