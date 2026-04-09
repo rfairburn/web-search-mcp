@@ -96,36 +96,36 @@ def fetch_page(
     timeout: int = 30,
 ) -> dict:
     """
-    Extract clean content from a URL.
+    Extract structured content from a URL with advanced table and metadata support.
 
-    Use this to read the details of a specific result found via search_web.
+    Use this when you need: HTML tables as markdown, metadata (word count, title),
+    token-limited output, or preview mode to check for tables before full extraction.
 
     Args:
         url: The URL to extract (must be http:// or https://)
         mode:
-            - "read": Clean article text (default, excludes tables/images)
-            - "extract": Full extraction with metadata, tables, images
-            - "parse": Structured data extraction with links
-            - "preview": Quick preview (200 chars) with metadata
+            - "read": Clean article text only (default, excludes tables)
+            - "extract": Full extraction with metadata, tables, images as markdown
+            - "parse": Structured JSON data with links preserved
+            - "preview": Quick 200-char preview with has_tables flag in metadata
         output_format: "text" (plain), "markdown" (formatted), or "json" (structured)
         max_tokens: Maximum token count (~4 chars per token). Default 1000.
-        include_tables: Include HTML tables (adds cost). Default False.
-        timeout: Request timeout in seconds (default 30)
+        include_tables: Include HTML tables (appears as |---| markdown). Default False.
+        timeout: Request timeout in seconds. Default 30.
 
     Returns:
-        Dict with url, status (success/error/empty), content, metadata,
-        and tables (if included)
+        Dict with url, status (success/error/empty), content, and metadata
+        (word_count, char_count, has_tables, title, etc.)
 
     Examples:
-        # Read an article
-        fetch_page(url="https://example.com/article", mode="read")
+        # Get text with tables as markdown
+        fetch_page(url="https://example.com", mode="read", include_tables=True)
 
-        # Get preview before full extraction
+        # Preview first to check if page has tables
         fetch_page(url="https://example.com", mode="preview")
 
-        # Extract data with tables
-        fetch_page(url="https://example.com/data", mode="parse",
-                  include_tables=True, output_format="json")
+        # Full structured extraction with metadata
+        fetch_page(url="https://example.com", mode="extract", output_format="json")
     """
     return _fetch_page(
         url=url,
