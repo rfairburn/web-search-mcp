@@ -162,10 +162,51 @@ def test_fetch_page_with_different_formats():
         mock_trafilatura.extract.reset_mock()
 
         # Test JSON format
+        mock_trafilatura.extract.reset_mock()
         mock_trafilatura.extract.return_value = '{"text": "JSON Content"}'
         result = fetch_page(url, output_format="json")
         assert result["status"] == "success"
+        assert result["content"] == '{"text": "JSON Content"}'
         mock_trafilatura.extract.assert_called_once()
+
+        # Test truncated JSON format
+        mock_trafilatura.extract.reset_mock()
+        # Large JSON string
+        large_json = '{"text": "' + "A" * 500 + '"}'
+        mock_trafilatura.extract.return_value = large_json
+        # 10 tokens * 4 = 40 chars
+        result = fetch_page(url, output_format="json", max_tokens=10)
+        assert result["status"] == "success"
+        # Check if it's valid JSON
+        import json
+
+        content_data = json.loads(result["content"])
+        assert "text" in content_data
+        assert len(content_data["text"]) <= 40
+        assert result["metadata"]["truncated"] is True
+
+        # Test JSON format with different shape (non-text field)
+        mock_trafilatura.extract.reset_mock()
+        other_shape_json = '{"other": "' + "B" * 500 + '"}'
+        mock_trafilatura.extract.return_value = other_shape_json
+        result = fetch_page(url, output_format="json", max_tokens=10)
+        assert result["status"] == "success"
+        # Should truncate to {"text": "..."} format
+        import json
+
+        content_data = json.loads(result["content"])
+        assert "text" in content_data
+        assert result["metadata"]["truncated"] is True
+
+        # Test JSON format with list shape (small, fits in budget)
+        mock_trafilatura.extract.reset_mock()
+        list_json = '["item1", "item2"]'
+        mock_trafilatura.extract.return_value = list_json
+        result = fetch_page(url, output_format="json", max_tokens=10)
+        assert result["status"] == "success"
+        # Small list fits within budget, returned unchanged
+        assert result["content"] == list_json
+        assert result["metadata"]["truncated"] is False
 
 
 def test_fetch_page_with_tables():
