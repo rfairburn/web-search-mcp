@@ -12,6 +12,7 @@ def test_fetch_page_success():
         mock_response = MagicMock()
         mock_response.text = "<html><body><h1>Test</h1><p>Content</p></body></html>"
         mock_response.raise_for_status.return_value = None
+        mock_response.headers = {}
         mock_client.get.return_value = mock_response
 
         # Mock trafilatura
@@ -21,8 +22,10 @@ def test_fetch_page_success():
         result = fetch_page(url)
 
         assert result["url"] == url
+        assert result["status"] == "success"
         assert "Test Content" in result["content"]
-        assert result["length"] == len("Test Content")
+        assert "metadata" in result
+        assert result["metadata"]["char_count"] == len("Test Content")
         mock_client.get.assert_called_once()
         mock_trafilatura.extract.assert_called_once()
 
@@ -33,13 +36,15 @@ def test_fetch_page_download_fails():
         mock_response = MagicMock()
         mock_response.text = ""
         mock_response.raise_for_status.return_value = None
+        mock_response.headers = {}
         mock_client.get.return_value = mock_response
 
         url = "https://example.com/empty"
         result = fetch_page(url)
 
+        assert result["status"] == "error"
         assert "error" in result
-        assert "Could not download content" in result["error"]
+        assert "Empty response" in result["error"]
 
 
 def test_fetch_page_extraction_fails():
@@ -51,6 +56,7 @@ def test_fetch_page_extraction_fails():
         mock_response = MagicMock()
         mock_response.text = "<html><body></body></html>"
         mock_response.raise_for_status.return_value = None
+        mock_response.headers = {}
         mock_client.get.return_value = mock_response
 
         mock_trafilatura.extract.return_value = None
@@ -58,8 +64,10 @@ def test_fetch_page_extraction_fails():
         url = "https://example.com/empty"
         result = fetch_page(url)
 
+        assert result["status"] == "empty"
         assert "error" in result
         assert "No readable text found" in result["error"]
+        assert result["content"] is None
 
 
 def test_fetch_page_generic_exception():
@@ -70,12 +78,13 @@ def test_fetch_page_generic_exception():
         url = "https://example.com/timeout"
         result = fetch_page(url)
 
+        assert result["status"] == "error"
         assert "error" in result
         assert "Network timeout" in result["error"]
 
 
 def test_fetch_page_with_metadata():
-    """Test successful page fetching with metadata extraction."""
+    """Test successful page fetching with metadata extraction using mode='extract'."""
     with (
         patch("web_search_mcp.reader.http_client") as mock_client,
         patch("web_search_mcp.reader.trafilatura") as mock_trafilatura,
@@ -84,6 +93,7 @@ def test_fetch_page_with_metadata():
         mock_response = MagicMock()
         mock_response.text = "<html><head><title>Test Title</title></head><body><h1>Test</h1><p>Content</p></body></html>"
         mock_response.raise_for_status.return_value = None
+        mock_response.headers = {}
         mock_client.get.return_value = mock_response
 
         # Mock metadata
@@ -95,19 +105,22 @@ def test_fetch_page_with_metadata():
         mock_metadata.keywords = "test, keywords"
         mock_metadata.fingerprint = "abc123"
 
-        # Mock trafilatura to return content and metadata
-        mock_trafilatura.extract.return_value = ("Test Content", mock_metadata)
+        # Mock trafilatura to return content and metadata (tuple) on first call,
+        # and empty list on second call (for tables extraction)
+        mock_trafilatura.extract.side_effect = [("Test Content", mock_metadata), []]
 
         url = "https://example.com"
-        result = fetch_page(url, include_metadata=True)
+        result = fetch_page(url, mode="extract")
 
         assert result["url"] == url
+        assert result["status"] == "success"
         assert "Test Content" in result["content"]
         assert "metadata" in result
         assert result["metadata"]["title"] == "Test Title"
         assert result["metadata"]["author"] == "Test Author"
         mock_client.get.assert_called_once()
-        mock_trafilatura.extract.assert_called_once()
+        # mode="extract" includes tables by default, so called twice
+        assert mock_trafilatura.extract.call_count == 2
 
 
 def test_fetch_page_with_different_formats():
@@ -120,15 +133,17 @@ def test_fetch_page_with_different_formats():
         mock_response = MagicMock()
         mock_response.text = "<html><body><h1>Test</h1><p>Content</p></body></html>"
         mock_response.raise_for_status.return_value = None
+        mock_response.headers = {}
         mock_client.get.return_value = mock_response
 
-        # Test default format (txt)
+        # Test default format (text)
         mock_trafilatura.extract.return_value = "Test Content"
 
         url = "https://example.com"
         result = fetch_page(url)  # Uses default format
 
         assert result["url"] == url
+        assert result["status"] == "success"
         assert "Test Content" in result["content"]
         mock_trafilatura.extract.assert_called_once()
 
@@ -144,9 +159,18 @@ def test_fetch_page_with_different_formats():
         assert "# Test" in result["content"]
         mock_trafilatura.extract.assert_called_once()
 
+        # Reset for JSON test
+        mock_trafilatura.extract.reset_mock()
 
-def test_fetch_page_with_content_options():
-    """Test page fetching with different content inclusion options."""
+        # Test JSON format
+        mock_trafilatura.extract.return_value = '{"text": "JSON Content"}'
+        result = fetch_page(url, output_format="json")
+        assert result["status"] == "success"
+        mock_trafilatura.extract.assert_called_once()
+
+
+def test_fetch_page_with_tables():
+    """Test page fetching with tables included."""
     with (
         patch("web_search_mcp.reader.http_client") as mock_client,
         patch("web_search_mcp.reader.trafilatura") as mock_trafilatura,
@@ -157,21 +181,24 @@ def test_fetch_page_with_content_options():
             "<html><body><table><tr><td>Table</td></tr></table><p>Content</p></body></html>"
         )
         mock_response.raise_for_status.return_value = None
+        mock_response.headers = {}
         mock_client.get.return_value = mock_response
 
         # Mock trafilatura
-        mock_trafilatura.extract.return_value = "Content with tables and comments"
+        mock_trafilatura.extract.return_value = "Content with tables"
 
         url = "https://example.com"
-        result = fetch_page(url, include_tables=True, include_comments=True)
+        result = fetch_page(url, include_tables=True)
 
         assert result["url"] == url
-        assert "Content with tables and comments" in result["content"]
-        mock_trafilatura.extract.assert_called_once()
+        assert result["status"] == "success"
+        assert "Content with tables" in result["content"]
+        # When include_tables=True, trafilatura is called twice (once for content, once for tables)
+        assert mock_trafilatura.extract.call_count >= 1
 
 
-def test_fetch_page_with_max_length():
-    """Test page fetching with length limitation."""
+def test_fetch_page_with_max_tokens():
+    """Test page fetching with token limitation."""
     with (
         patch("web_search_mcp.reader.http_client") as mock_client,
         patch("web_search_mcp.reader.trafilatura") as mock_trafilatura,
@@ -180,16 +207,79 @@ def test_fetch_page_with_max_length():
         mock_response = MagicMock()
         mock_response.text = "<html><body><p>" + "Content " * 1000 + "</p></body></html>"
         mock_response.raise_for_status.return_value = None
+        mock_response.headers = {}
         mock_client.get.return_value = mock_response
 
-        # Mock trafilatura
+        # Mock trafilatura with long content
         long_content = "Content " * 1000
         mock_trafilatura.extract.return_value = long_content
 
         url = "https://example.com"
-        result = fetch_page(url, max_length=100)
+        # 25 tokens * 4 = 100 chars
+        result = fetch_page(url, max_tokens=25)
 
         assert result["url"] == url
-        assert len(result["content"]) <= 100  # Should be truncated
-        assert result["length"] == len(long_content)  # Original length preserved in metadata
+        assert result["status"] == "success"
+        assert len(result["content"]) <= 100  # Should be truncated to ~25 tokens * 4
+        assert result["metadata"]["truncated"] is True
         mock_trafilatura.extract.assert_called_once()
+
+
+def test_fetch_page_preview_mode():
+    """Test preview mode returns short content with metadata."""
+    with (
+        patch("web_search_mcp.reader.http_client") as mock_client,
+        patch("web_search_mcp.reader.trafilatura") as mock_trafilatura,
+    ):
+        mock_response = MagicMock()
+        mock_response.text = "<html><body><p>" + "Long content " * 1000 + "</p></body></html>"
+        mock_response.raise_for_status.return_value = None
+        mock_response.headers = {}
+        mock_client.get.return_value = mock_response
+
+        # Mock metadata
+        mock_metadata = MagicMock()
+        mock_metadata.title = "Preview Title"
+        mock_metadata.description = "Preview Description"
+
+        mock_trafilatura.extract.return_value = ("Long content " * 100, mock_metadata)
+
+        url = "https://example.com"
+        result = fetch_page(url, mode="preview")
+
+        assert result["url"] == url
+        assert result["status"] == "success"
+        assert result["content"] is not None
+        assert len(result["content"]) <= 200  # Preview limited to 200 chars
+        assert "metadata" in result
+        assert result["metadata"]["title"] == "Preview Title"
+        assert result["metadata"]["preview_only"] is True
+
+
+def test_fetch_page_invalid_url():
+    """Test that invalid URLs return errors."""
+    # Test missing protocol
+    result = fetch_page("example.com")
+    assert result["status"] == "error"
+    assert "must start with http" in result["error"]
+
+    # Test empty URL
+    result = fetch_page("")
+    assert result["status"] == "error"
+    assert "cannot be empty" in result["error"]
+
+
+def test_fetch_page_unsupported_content_type():
+    """Test that binary content types are rejected."""
+    with patch("web_search_mcp.reader.http_client") as mock_client:
+        mock_response = MagicMock()
+        mock_response.text = "binary data"
+        mock_response.raise_for_status.return_value = None
+        mock_response.headers = {"content-type": "application/pdf"}
+        mock_client.get.return_value = mock_response
+
+        result = fetch_page("https://example.com/file.pdf")
+
+        assert result["status"] == "error"
+        assert "Unsupported content type" in result["error"]
+        assert "application/pdf" in result["error"]

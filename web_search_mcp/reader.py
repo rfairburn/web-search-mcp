@@ -1,104 +1,291 @@
 import trafilatura
 import logging
 import httpx
-from typing import Literal
+from typing import Literal, Any
 
 from .http_client import http_client
 
 logger = logging.getLogger("web-search-mcp")
 
 
+def _extract_tables(html_content: str) -> list[dict[str, Any]]:
+    """Extract tables from HTML content using trafilatura."""
+    try:
+        # trafilatura can extract tables in JSON format
+        tables_data = trafilatura.extract(
+            html_content,
+            output_format="json",
+            include_tables=True,
+            include_links=False,
+            include_images=False,
+            with_metadata=False,
+            deduplicate=True,
+        )
+
+        if not tables_data or not isinstance(tables_data, str):
+            return []
+
+        # Parse the JSON output to extract table information
+        import json
+
+        data = json.loads(tables_data) if isinstance(tables_data, str) else tables_data
+
+        tables = []
+        if isinstance(data, dict) and "tables" in data:
+            tables = data["tables"]
+        elif isinstance(data, list):
+            tables = data
+
+        return tables[:10]  # Limit to 10 tables to prevent huge responses
+
+    except Exception as e:
+        logger.debug(f"Table extraction failed: {e}")
+        return []
+
+
 def fetch_page(
     url: str,
-    output_format: Literal[
-        "csv", "html", "json", "markdown", "python", "txt", "xml", "xmltei"
-    ] = "txt",
-    include_metadata: bool = False,
+    mode: Literal["read", "extract", "parse", "preview"] = "read",
+    output_format: Literal["text", "markdown", "json"] = "text",
+    max_tokens: int = 1000,
     include_tables: bool = False,
-    include_comments: bool = False,
-    include_images: bool = False,
-    deduplicate: bool = True,
-    max_length: int = 15000,
     timeout: int = 30,
 ) -> dict:
-    """Extracts the full text content from a web page URL.
+    """
+    Extract clean content from a URL.
 
     Args:
-        url: The URL to fetch and extract content from
-        output_format: Format for extracted content ('csv', 'html', 'json', 'markdown', 'python', 'txt', 'xml', 'xmltei')
-        include_metadata: Whether to include document metadata (title, author, date, etc.)
-        include_tables: Whether to include table content in extraction
-        include_comments: Whether to include comment content in extraction
-        include_images: Whether to include image descriptions in extraction
-        deduplicate: Whether to remove duplicated content
-        max_length: Maximum length of content to return (default 15000)
+        url: The URL to extract (must be http:// or https://)
+        mode:
+            - "read": Clean article text for reading (default, excludes tables/images)
+            - "extract": Full extraction with metadata, tables, images
+            - "parse": Structured extraction keeping links and structure
+            - "preview": Quick preview (first 200 chars) with metadata only
+        output_format: "text" (plain), "markdown" (formatted), or "json" (structured)
+        max_tokens: Maximum token count (~4 chars/token). Default 1000 (~4000 chars).
+                  Ignored in preview mode.
+        include_tables: Include HTML tables (expensive, noisy, default False).
+                      Auto-enabled in "parse" and "extract" modes.
         timeout: Request timeout in seconds (default 30)
+
+    Returns:
+        Dict with keys:
+        - url: The requested URL
+        - status: "success", "error", or "empty"
+        - content: Extracted text (None if error or empty)
+        - metadata: Dict with title, author, word_count, char_count, truncated, has_tables
+        - tables: List of table dicts (only if include_tables=True)
+        - error: Error message (only if status="error")
     """
     try:
-        # Download the content using shared client
+        # Validate URL
+        if not url or not url.strip():
+            return {
+                "url": url,
+                "status": "error",
+                "error": "URL parameter is required and cannot be empty",
+                "content": None,
+                "metadata": {},
+            }
+
+        url = url.strip()
+
+        if not url.startswith(("http://", "https://")):
+            return {
+                "url": url,
+                "status": "error",
+                "error": "URL must start with http:// or https://",
+                "content": None,
+                "metadata": {},
+            }
+
+        # Configure extraction based on mode
+        extraction_config: dict[str, Any] = {
+            "output_format": output_format,
+            "with_metadata": mode in ("extract", "parse"),
+            "include_tables": include_tables or mode in ("parse", "extract"),
+            "include_images": mode == "extract",
+            "include_links": mode in ("parse", "extract"),
+            "include_comments": False,  # Never include comments by default
+            "deduplicate": True,
+        }
+
+        # Download content
         response = http_client.get(url, timeout=timeout)
         response.raise_for_status()
+
+        # Check content-type to avoid binary data
+        content_type = response.headers.get("content-type", "")
+        unsupported_types = [
+            "application/pdf",
+            "image/",
+            "application/zip",
+            "application/octet-stream",
+            "video/",
+            "audio/",
+        ]
+
+        for unsupported in unsupported_types:
+            if unsupported in content_type:
+                return {
+                    "url": url,
+                    "status": "error",
+                    "error": f"Unsupported content type: {content_type}. Provide a text/HTML URL.",
+                    "content": None,
+                    "metadata": {},
+                }
+
         html_content = response.text
 
         if not html_content:
-            return {"error": "Could not download content."}
+            return {
+                "url": url,
+                "status": "error",
+                "error": "Empty response from server",
+                "content": None,
+                "metadata": {},
+            }
 
-        # Perform extraction with specified parameters
-        extracted_data = trafilatura.extract(
-            html_content,
-            output_format=output_format,
-            with_metadata=include_metadata,
-            include_tables=include_tables,
-            include_comments=include_comments,
-            include_links=True,
-            include_images=include_images,
-            deduplicate=deduplicate,
-        )
+        # Preview mode: quick check only
+        if mode == "preview":
+            # Quick extraction for preview
+            preview_content = trafilatura.extract(
+                html_content,
+                output_format="txt",
+                with_metadata=True,
+                include_tables=False,
+                include_images=False,
+                deduplicate=True,
+            )
+
+            if isinstance(preview_content, tuple):
+                preview_text, meta = preview_content
+                preview_text = str(preview_text)[:200] if preview_text else ""
+            else:
+                preview_text = str(preview_content)[:200] if preview_content else ""
+                meta = None
+
+            # Check if page has tables without extracting them
+            has_tables = "<table" in html_content.lower()
+
+            return {
+                "url": url,
+                "status": "success" if preview_text else "empty",
+                "content": preview_text if preview_text else None,
+                "metadata": {
+                    "title": getattr(meta, "title", None) if meta else None,
+                    "author": getattr(meta, "author", None) if meta else None,
+                    "description": getattr(meta, "description", None) if meta else None,
+                    "preview_only": True,
+                    "has_tables": has_tables,
+                    "char_count": len(preview_text) if preview_text else 0,
+                },
+                "error": None if preview_text else "No readable text found",
+            }
+
+        # Full extraction
+        extracted_data = trafilatura.extract(html_content, **extraction_config)
 
         content = None
-        metadata = None
+        metadata_dict: dict[str, Any] = {}
 
-        if include_metadata:
-            if isinstance(extracted_data, tuple):
-                content, metadata = extracted_data
-            else:  # It's a string or None
-                content = extracted_data
+        # Handle metadata extraction
+        if extraction_config["with_metadata"] and isinstance(extracted_data, tuple):
+            content, meta_obj = extracted_data
+            metadata_dict = {
+                "title": getattr(meta_obj, "title", None),
+                "author": getattr(meta_obj, "author", None),
+                "date": getattr(meta_obj, "date", None),
+                "description": getattr(meta_obj, "description", None),
+            }
         else:
             content = extracted_data
 
+        # Check if content is empty
         if not content:
-            return {"error": "No readable text found."}
+            return {
+                "url": url,
+                "status": "empty",
+                "error": "No readable text found",
+                "content": None,
+                "metadata": {
+                    "title": None,
+                    "word_count": 0,
+                    "char_count": 0,
+                },
+            }
 
-        # Determine the actual length before truncation
-        actual_length = len(str(content))
+        content_str = str(content)
 
-        # Structure the response based on format
-        response_data = {"url": url, "length": actual_length}
+        # Convert tokens to characters (~4 chars per token)
+        max_chars = max_tokens * 4
 
-        # Handle content truncation
-        response_data["content"] = str(content)[:max_length]
+        # Truncate if necessary
+        truncated = len(content_str) > max_chars
+        if truncated:
+            content_str = content_str[:max_chars]
+            # Try to end at a word boundary
+            last_space = content_str.rfind(" ")
+            if last_space > max_chars * 0.8:  # Only if we're not cutting too much
+                content_str = content_str[:last_space]
 
-        # Add metadata if requested and available
-        if include_metadata:
-            if metadata:
-                response_data["metadata"] = {
-                    "title": getattr(metadata, "title", None),
-                    "author": getattr(metadata, "author", None),
-                    "date": getattr(metadata, "date", None),
-                    "description": getattr(metadata, "description", None),
-                    "fingerprint": getattr(metadata, "fingerprint", None),
-                }
-            else:
-                response_data["warning"] = "Could not extract metadata."
+        # Extract tables if requested
+        tables = None
+        if include_tables or mode in ("parse", "extract"):
+            tables = _extract_tables(html_content)
+
+        response_data: dict[str, Any] = {
+            "url": url,
+            "status": "success",
+            "content": content_str,
+            "metadata": {
+                **metadata_dict,
+                "word_count": len(content_str.split()),
+                "char_count": len(content_str),
+                "truncated": truncated,
+                "max_tokens": max_tokens,
+            },
+        }
+
+        # Only include tables if we actually extracted them and they exist
+        if tables:
+            response_data["tables"] = tables
 
         return response_data
 
-    except httpx.TimeoutException as e:
-        logger.error(f"Timeout during fetch: {e}")
-        return {"error": f"Request timed out after {timeout}s: {str(e)}"}
+    except httpx.TimeoutException:
+        logger.error(f"Timeout during fetch of {url}")
+        return {
+            "url": url,
+            "status": "error",
+            "error": f"Request timed out after {timeout}s",
+            "content": None,
+            "metadata": {},
+        }
+    except httpx.HTTPStatusError as e:
+        logger.error(f"HTTP error {e.response.status_code} during fetch of {url}")
+        return {
+            "url": url,
+            "status": "error",
+            "error": f"HTTP {e.response.status_code}: {e.response.reason_phrase}",
+            "content": None,
+            "metadata": {},
+        }
     except httpx.RequestError as e:
-        logger.error(f"HTTP error during fetch: {e}")
-        return {"error": f"HTTP request failed: {str(e)}"}
+        logger.error(f"Request error during fetch of {url}: {e}")
+        return {
+            "url": url,
+            "status": "error",
+            "error": f"Network error: {str(e)}",
+            "content": None,
+            "metadata": {},
+        }
     except Exception as e:
-        logger.error(f"Reader error: {e}")
-        return {"error": str(e)}
+        logger.error(f"Reader error for {url}: {e}")
+        return {
+            "url": url,
+            "status": "error",
+            "error": f"Extraction failed: {str(e)}",
+            "content": None,
+            "metadata": {},
+        }

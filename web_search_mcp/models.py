@@ -1,6 +1,6 @@
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import BaseModel, Field
 
 
 class SearchRequest(BaseModel):
@@ -17,12 +17,9 @@ class SearchRequest(BaseModel):
 
 
 class FetchPageRequest(BaseModel):
-    url: HttpUrl
-    output_format: Literal["csv", "html", "json", "markdown", "python", "txt", "xml", "xmltei"] = "txt"
-    include_metadata: bool = False
+    url: str
+    mode: Literal["read", "extract", "parse", "preview"] = "read"
+    output_format: Literal["text", "markdown", "json"] = "text"
+    max_tokens: int = Field(default=1000, ge=100, le=10000)
     include_tables: bool = False
-    include_comments: bool = False
-    include_images: bool = False
-    deduplicate: bool = True
-    max_length: int = Field(default=15000, ge=100, le=50000)
     timeout: int = Field(default=30, ge=5, le=120)

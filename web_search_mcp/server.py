@@ -89,39 +89,50 @@ def get_weather(
 @mcp.tool
 def fetch_page(
     url: str,
-    output_format: Literal["csv", "html", "json", "markdown", "python", "txt", "xml", "xmltei"] = "txt",
-    include_metadata: bool = False,
+    mode: Literal["read", "extract", "parse", "preview"] = "read",
+    output_format: Literal["text", "markdown", "json"] = "text",
+    max_tokens: int = 1000,
     include_tables: bool = False,
-    include_comments: bool = False,
-    include_images: bool = False,
-    deduplicate: bool = True,
-    max_length: int = 15000,
     timeout: int = 30,
 ) -> dict:
     """
-    Extracts the full text content from a web page URL.
+    Extract clean content from a URL.
+
     Use this to read the details of a specific result found via search_web.
 
     Args:
-        url: The URL to fetch and extract content from
-        output_format: Format for extracted content ('csv', 'html', 'json', 'markdown', 'python', 'txt', 'xml', 'xmltei')
-        include_metadata: Whether to include document metadata (title, author, date, etc.)
-        include_tables: Whether to include table content in extraction
-        include_comments: Whether to include comment content in extraction
-        include_images: Whether to include image descriptions in extraction
-        deduplicate: Whether to remove duplicated content
-        max_length: Maximum length of content to return (default 15000)
+        url: The URL to extract (must be http:// or https://)
+        mode:
+            - "read": Clean article text (default, excludes tables/images)
+            - "extract": Full extraction with metadata, tables, images
+            - "parse": Structured data extraction with links
+            - "preview": Quick preview (200 chars) with metadata
+        output_format: "text" (plain), "markdown" (formatted), or "json" (structured)
+        max_tokens: Maximum token count (~4 chars per token). Default 1000.
+        include_tables: Include HTML tables (adds cost). Default False.
         timeout: Request timeout in seconds (default 30)
+
+    Returns:
+        Dict with url, status (success/error/empty), content, metadata,
+        and tables (if included)
+
+    Examples:
+        # Read an article
+        fetch_page(url="https://example.com/article", mode="read")
+
+        # Get preview before full extraction
+        fetch_page(url="https://example.com", mode="preview")
+
+        # Extract data with tables
+        fetch_page(url="https://example.com/data", mode="parse",
+                  include_tables=True, output_format="json")
     """
     return _fetch_page(
         url=url,
+        mode=mode,
         output_format=output_format,
-        include_metadata=include_metadata,
+        max_tokens=max_tokens,
         include_tables=include_tables,
-        include_comments=include_comments,
-        include_images=include_images,
-        deduplicate=deduplicate,
-        max_length=max_length,
         timeout=timeout,
     )
 
