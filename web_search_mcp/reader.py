@@ -8,41 +8,6 @@ from .http_client import http_client
 logger = logging.getLogger("web-search-mcp")
 
 
-def _extract_tables(html_content: str) -> list[dict[str, Any]]:
-    """Extract tables from HTML content using trafilatura."""
-    try:
-        # trafilatura can extract tables in JSON format
-        tables_data = trafilatura.extract(
-            html_content,
-            output_format="json",
-            include_tables=True,
-            include_links=False,
-            include_images=False,
-            with_metadata=False,
-            deduplicate=True,
-        )
-
-        if not tables_data or not isinstance(tables_data, str):
-            return []
-
-        # Parse the JSON output to extract table information
-        import json
-
-        data = json.loads(tables_data) if isinstance(tables_data, str) else tables_data
-
-        tables = []
-        if isinstance(data, dict) and "tables" in data:
-            tables = data["tables"]
-        elif isinstance(data, list):
-            tables = data
-
-        return tables[:10]  # Limit to 10 tables to prevent huge responses
-
-    except Exception as e:
-        logger.debug(f"Table extraction failed: {e}")
-        return []
-
-
 def fetch_page(
     url: str,
     mode: Literal["read", "extract", "parse", "preview"] = "read",
@@ -99,9 +64,13 @@ def fetch_page(
                 "metadata": {},
             }
 
+        # Map user-friendly format names to trafilatura format names
+        format_mapping = {"text": "txt", "markdown": "markdown", "json": "json"}
+        trafilatura_format = format_mapping.get(output_format, output_format)
+
         # Configure extraction based on mode
         extraction_config: dict[str, Any] = {
-            "output_format": output_format,
+            "output_format": trafilatura_format,
             "with_metadata": mode in ("extract", "parse"),
             "include_tables": include_tables or mode in ("parse", "extract"),
             "include_images": mode == "extract",
@@ -229,11 +198,6 @@ def fetch_page(
             if last_space > max_chars * 0.8:  # Only if we're not cutting too much
                 content_str = content_str[:last_space]
 
-        # Extract tables if requested
-        tables = None
-        if include_tables or mode in ("parse", "extract"):
-            tables = _extract_tables(html_content)
-
         response_data: dict[str, Any] = {
             "url": url,
             "status": "success",
@@ -246,10 +210,6 @@ def fetch_page(
                 "max_tokens": max_tokens,
             },
         }
-
-        # Only include tables if we actually extracted them and they exist
-        if tables:
-            response_data["tables"] = tables
 
         return response_data
 

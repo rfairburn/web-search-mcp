@@ -105,9 +105,8 @@ def test_fetch_page_with_metadata():
         mock_metadata.keywords = "test, keywords"
         mock_metadata.fingerprint = "abc123"
 
-        # Mock trafilatura to return content and metadata (tuple) on first call,
-        # and empty list on second call (for tables extraction)
-        mock_trafilatura.extract.side_effect = [("Test Content", mock_metadata), []]
+        # Mock trafilatura to return content and metadata (tuple)
+        mock_trafilatura.extract.return_value = ("Test Content", mock_metadata)
 
         url = "https://example.com"
         result = fetch_page(url, mode="extract")
@@ -119,8 +118,8 @@ def test_fetch_page_with_metadata():
         assert result["metadata"]["title"] == "Test Title"
         assert result["metadata"]["author"] == "Test Author"
         mock_client.get.assert_called_once()
-        # mode="extract" includes tables by default, so called twice
-        assert mock_trafilatura.extract.call_count == 2
+        # Single call to trafilatura.extract with include_tables=True
+        assert mock_trafilatura.extract.call_count == 1
 
 
 def test_fetch_page_with_different_formats():
