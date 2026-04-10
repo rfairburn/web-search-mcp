@@ -96,21 +96,22 @@ def fetch_page(
     timeout: int = 30,
 ) -> dict:
     """
-    Extract structured content from a URL with advanced table and metadata support.
+    Read or extract content from a URL.
 
-    Use this when you need: HTML tables as markdown, metadata (word count, title),
-    token-limited output, or preview mode to check for tables before full extraction.
+    Use `read` for most tasks. It is the best default for reading pages and for
+    pulling cleaner table content. Use `extract` when you want a richer, noisier
+    page capture with links and metadata preserved.
 
     Args:
         url: The URL to extract (must be http:// or https://)
         mode:
-            - "read": Clean article text only (default, excludes tables)
-            - "extract": Full extraction with metadata, tables, images as markdown
-            - "parse": Structured JSON data with links preserved
+            - "read": Best default. Clean text/markdown for reading and most table extraction.
+            - "extract": Rich page capture with links/metadata preserved. Noisier; avoid for clean tables.
+            - "parse": Structured extraction for downstream processing when preserving links matters.
             - "preview": Quick 200-char preview with has_tables flag in metadata
         output_format: "text" (plain), "markdown" (formatted), or "json" (structured)
         max_tokens: Maximum token count (~4 chars per token). Default 1000.
-        include_tables: Include HTML tables (appears as |---| markdown). Default False.
+        include_tables: Include HTML tables. Prefer `mode="read"` when table readability matters.
         timeout: Request timeout in seconds. Default 30.
 
     Returns:
@@ -118,13 +119,13 @@ def fetch_page(
         (word_count, char_count, has_tables, title, etc.)
 
     Examples:
-        # Get text with tables as markdown
+        # Best way to fetch a readable table
         fetch_page(url="https://example.com", mode="read", include_tables=True)
 
         # Preview first to check if page has tables
         fetch_page(url="https://example.com", mode="preview")
 
-        # Full structured extraction with metadata
+        # Rich extraction when links and metadata should be preserved
         fetch_page(url="https://example.com", mode="extract", output_format="json")
     """
     return _fetch_page(

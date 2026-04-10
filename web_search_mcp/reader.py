@@ -49,19 +49,19 @@ def fetch_page(
     timeout: int = 30,
 ) -> dict:
     """
-    Extract clean content from a URL.
+    Read or extract content from a URL.
 
     Args:
         url: The URL to extract (must be http:// or https://)
         mode:
-            - "read": Clean article text for reading (default, excludes tables/images)
-            - "extract": Full extraction with metadata, tables, images
-            - "parse": Structured extraction keeping links and structure
+            - "read": Best default. Clean text/markdown for reading and most table extraction.
+            - "extract": Rich page capture with links/metadata preserved. Noisier; avoid for clean tables.
+            - "parse": Structured extraction keeping links and structure for downstream processing.
             - "preview": Quick preview (first 200 chars) with metadata only
         output_format: "text" (plain), "markdown" (formatted), or "json" (structured)
         max_tokens: Hard budget for output size (~4 chars/token). Default 1000 (~4000 chars).
                    Ignored in preview mode.
-        include_tables: Include HTML tables (expensive, noisy, default False).
+        include_tables: Include HTML tables. Prefer `mode="read"` when table readability matters.
                       Auto-enabled in "parse" and "extract" modes.
         timeout: Request timeout in seconds (default 30)
 
